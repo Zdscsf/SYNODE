@@ -1,6 +1,6 @@
 --[[
     ╔══════════════════════════════════════════════════════════════╗
-    ║  SYNODEUI  -  Roblox UI Library (sidebar / dark / cyan)      ║
+    ║  SynodeUI  -  Roblox UI Library (sidebar / dark / cyan)      ║
     ╚══════════════════════════════════════════════════════════════╝
 
     Modules : Section, Tab, Category (collapsible), Label, Toggle, Slider,
@@ -9,10 +9,10 @@
 
     ── Utilisation rapide ────────────────────────────────────────────
     local Library = loadstring(game:HttpGet("URL_DE_TON_FICHIER"))()
-    -- ou : loadstring(readfile("SYNODEUI.lua"))()
+    -- ou : loadstring(readfile("SynodeUI.lua"))()
 
     local Window = Library:CreateWindow({
-        Name = "SYNODE", Subtitle = "My Hub", Logo = "BH",
+        Name = "Synode", Subtitle = "My Hub", Logo = "SY",
         Accent = Color3.fromRGB(20, 214, 232),
         ToggleKey = Enum.KeyCode.RightShift,
     })
@@ -41,8 +41,8 @@ local LocalPlayer      = Players.LocalPlayer
 
 -- Détruit l'instance précédente si le script est ré-exécuté
 local env = (getgenv and getgenv()) or _G
-if env.__SYNODEUI and env.__SYNODEUI.Destroy then
-    pcall(function() env.__SYNODEUI:Destroy() end)
+if env.__SynodeUI and env.__SynodeUI.Destroy then
+    pcall(function() env.__SynodeUI:Destroy() end)
 end
 
 local Library = {
@@ -51,7 +51,7 @@ local Library = {
     Options = {},
     Icons   = {}, -- Library.Icons["user"] = "rbxassetid://123" -> Icon = "user"
     Theme   = {
-        Accent       = Color3.fromRGB(20, 214, 232),
+        Accent       = Color3.fromRGB(0, 160, 214),
         Background   = Color3.fromRGB(16, 22, 26),
         Sidebar      = Color3.fromRGB(12, 17, 20),
         Element      = Color3.fromRGB(27, 36, 41),
@@ -72,7 +72,7 @@ local Library = {
     _notifs    = {},
     _notifN    = 0,
 }
-env.__SYNODEUI = Library
+env.__SynodeUI = Library
 
 -- ───────────────────────────── Helpers ─────────────────────────────
 
@@ -119,7 +119,7 @@ local function Fire(cb, ...)
     local args = table.pack(...)
     task.spawn(function()
         local ok, err = pcall(cb, table.unpack(args, 1, args.n))
-        if not ok then warn("[SYNODEUI] callback error: " .. tostring(err)) end
+        if not ok then warn("[SynodeUI] callback error: " .. tostring(err)) end
     end)
 end
 
@@ -215,7 +215,7 @@ end
 function Library:_getGui()
     if self.Gui and self.Gui.Parent then return self.Gui end
     local gui = Create("ScreenGui", {
-        Name = "SYNODEUI", ResetOnSpawn = false, IgnoreGuiInset = false,
+        Name = "SynodeUI", ResetOnSpawn = false, IgnoreGuiInset = false,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 1000,
     })
     pcall(function() if syn and syn.protect_gui then syn.protect_gui(gui) end end)
@@ -991,6 +991,104 @@ function Elements:AddColorPicker(o)
     return obj
 end
 
+-- ── Keybind ──
+-- Mode : "Press" (défaut, Callback() à chaque appui), "Toggle" (Callback(état)), "Hold" (Callback(true/false))
+-- ChangedCallback(nomDeLaTouche) est appelé quand l'utilisateur change la touche.
+-- Clic sur le bouton puis appuie sur une touche (ou clic droit / molette). Echap = annuler, Retour arrière = aucune touche.
+function Elements:AddKeybind(o)
+    if type(o) == "string" then o = { Name = o } end
+    o = o or {}
+    local mode = o.Mode or "Press"
+    local row = NewRow(self, 48)
+    MakeLabel(row, o.Name or "Keybind", UDim2.fromOffset(0, 0), UDim2.new(1, -150, 1, 0))
+    if o.Info then
+        local i = MakeInfo(row, o.Info)
+        i.Position = UDim2.new(1, -112, 0.5, 0)
+    end
+
+    local btn = Create("TextButton", {
+        Size = UDim2.fromOffset(90, 28), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0),
+        AutoButtonColor = false, BorderSizePixel = 0, Font = Enum.Font.GothamMedium, TextSize = 13, Text = "None", Parent = row,
+    })
+    Bind(btn, "BackgroundColor3", "Element"); Bind(btn, "TextColor3", "Text")
+    Corner(btn, UDim.new(0, 6))
+    local st = Stroke(btn, "Stroke")
+
+    local key, listening, state = nil, false, false
+    local obj = { Type = "Keybind", Frame = row, Flag = o.Flag }
+
+    local function render()
+        local text = listening and "..." or (key or "None")
+        btn.Text = text
+        local w = TextService:GetTextSize(text, 13, Enum.Font.GothamMedium, Vector2.new(1000, 28)).X
+        btn.Size = UDim2.fromOffset(math.max(70, w + 26), 28)
+        st.Color = listening and Library.Theme.Accent or Library.Theme.Stroke
+    end
+    OnTheme(render)
+
+    local function nameOf(input)
+        if input.UserInputType == Enum.UserInputType.Keyboard then return input.KeyCode.Name end
+        if input.UserInputType == Enum.UserInputType.MouseButton2 or input.UserInputType == Enum.UserInputType.MouseButton3 then
+            return input.UserInputType.Name
+        end
+        return nil
+    end
+
+    local function setKey(k, silent)
+        if typeof(k) == "EnumItem" then k = k.Name end
+        if k == "None" or k == "" then k = nil end
+        key = k
+        obj.Value = key or "None"
+        SetFlag(o, obj.Value)
+        render()
+        if not silent then Fire(o.ChangedCallback, obj.Value) end
+    end
+
+    function obj:Set(k, silent) setKey(k, silent) end
+    function obj:Get() return key or "None" end
+    function obj:GetState() return state end
+
+    btn.Activated:Connect(function()
+        if listening then return end
+        listening = true
+        Library._listening = true
+        render()
+    end)
+
+    Connect(UserInputService.InputBegan, function(input, processed)
+        if listening then
+            local n = nameOf(input)
+            if not n then return end
+            listening = false
+            task.defer(function() Library._listening = false end)
+            if n == "Escape" then render()
+            elseif n == "Backspace" or n == "Delete" then setKey(nil)
+            else setKey(n) end
+            return
+        end
+        if processed or not key or nameOf(input) ~= key then return end
+        if mode == "Toggle" then
+            state = not state
+            Fire(o.Callback, state)
+        elseif mode == "Hold" then
+            state = true
+            Fire(o.Callback, true)
+        else
+            Fire(o.Callback)
+        end
+    end)
+    Connect(UserInputService.InputEnded, function(input)
+        if mode == "Hold" and state and key and nameOf(input) == key then
+            state = false
+            Fire(o.Callback, false)
+        end
+    end)
+
+    setKey(o.Default, true)
+    Register(o, obj)
+    return obj
+end
+
 -- ── Category (repliable) ──
 function Elements:AddCategory(o)
     if type(o) == "string" then o = { Name = o } end
@@ -1002,6 +1100,11 @@ function Elements:AddCategory(o)
         LayoutOrder = self._order, Parent = self.Frame,
     })
     Create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Parent = wrap })
+
+    -- espace avant / après la catégorie (option Gap, 14 px par défaut)
+    local gap = o.Gap or 14
+    Create("Frame", { Size = UDim2.new(1, 0, 0, gap), BackgroundTransparency = 1, LayoutOrder = 0, Parent = wrap })
+    Create("Frame", { Size = UDim2.new(1, 0, 0, gap), BackgroundTransparency = 1, LayoutOrder = 3, Parent = wrap })
 
     local header = Create("TextButton", {
         Size = UDim2.new(1, 0, 0, 46), BackgroundTransparency = 1, Text = "", LayoutOrder = 1, Parent = wrap,
@@ -1208,9 +1311,11 @@ function Library:CreateWindow(cfg)
     local showUser = cfg.ShowUser ~= false
     local FOOT_H = showUser and 58 or 0
 
+    local trans = cfg.Transparency or 0.12 -- 0 = opaque, 1 = invisible
     local main = Create("Frame", {
         Name = "Main", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(size.X, size.Y), BorderSizePixel = 0, ClipsDescendants = true, Parent = gui,
+        Size = UDim2.fromOffset(size.X, size.Y), BorderSizePixel = 0, ClipsDescendants = true,
+        BackgroundTransparency = trans, Parent = gui,
     })
     Bind(main, "BackgroundColor3", "Background"); Corner(main, UDim.new(0, 10)); Stroke(main, "Stroke")
     local scale = Create("UIScale", { Scale = 1, Parent = main })
@@ -1219,8 +1324,16 @@ function Library:CreateWindow(cfg)
     -- Sidebar
     local sidebar = Create("Frame", { Name = "Sidebar", Size = UDim2.new(0, SIDE_W, 1, 0), BorderSizePixel = 0, Parent = main })
     Bind(sidebar, "BackgroundColor3", "Sidebar"); Corner(sidebar, UDim.new(0, 10))
-    local fill = Create("Frame", { Size = UDim2.new(0, 14, 1, 0), Position = UDim2.new(1, -14, 0, 0), BorderSizePixel = 0, Parent = sidebar })
-    Bind(fill, "BackgroundColor3", "Sidebar")
+    sidebar.BackgroundTransparency = math.clamp(trans + 0.06, 0, 1)
+    -- carrés dans les coins droits pour garder le bord droit de la sidebar droit
+    -- (deux petits blocs au lieu d'une bande, sinon la transparence se cumule)
+    for _, y in ipairs({ 0, 1 }) do
+        local corner = Create("Frame", {
+            Size = UDim2.fromOffset(10, 10), AnchorPoint = Vector2.new(1, y), Position = UDim2.fromScale(1, y),
+            BorderSizePixel = 0, BackgroundTransparency = sidebar.BackgroundTransparency, Parent = sidebar,
+        })
+        Bind(corner, "BackgroundColor3", "Sidebar")
+    end
     local divider = Create("Frame", { Size = UDim2.new(0, 1, 1, 0), Position = UDim2.new(1, -1, 0, 0), BorderSizePixel = 0, ZIndex = 2, Parent = sidebar })
     Bind(divider, "BackgroundColor3", "Stroke")
 
@@ -1239,7 +1352,7 @@ function Library:CreateWindow(cfg)
     end
     local nameL = Create("TextLabel", {
         Size = UDim2.new(1, -76, 0, 14), Position = UDim2.fromOffset(68, 17), BackgroundTransparency = 1,
-        Text = tostring(cfg.Name or "SYNODEUI"), Font = Enum.Font.GothamMedium, TextSize = 11,
+        Text = tostring(cfg.Name or "SynodeUI"), Font = Enum.Font.GothamMedium, TextSize = 11,
         TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = header,
     })
     Bind(nameL, "TextColor3", "Text")
@@ -1304,7 +1417,7 @@ function Library:CreateWindow(cfg)
 
     -- Touche d'affichage
     Connect(UserInputService.InputBegan, function(input, processed)
-        if processed then return end
+        if processed or Library._listening then return end
         if input.KeyCode == Window.ToggleKey then Window:Toggle() end
     end)
 
@@ -1314,7 +1427,7 @@ end
 
 -- ───────────────────────────── Configs ─────────────────────────────
 
-local FOLDER = "SYNODEUI"
+local FOLDER = "SynodeUI"
 
 function Library:SaveConfig(name)
     if not (writefile and makefolder and isfolder) then return false, "Fonctions fichier indisponibles" end
@@ -1356,7 +1469,7 @@ function Library:Destroy()
     self._conns, self._themed, self._themeFns, self._notifs = {}, {}, {}, {}
     if self.Gui then self.Gui:Destroy() end
     self.Gui, self._tip, self._notifHolder = nil, nil, nil
-    if env.__SYNODEUI == self then env.__SYNODEUI = nil end
+    if env.__SynodeUI == self then env.__SynodeUI = nil end
 end
 
 return Library
