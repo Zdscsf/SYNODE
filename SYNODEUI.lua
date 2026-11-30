@@ -1442,6 +1442,12 @@ function WindowMT:AddTab(opts, icon)
         ScrollingDirection = Enum.ScrollingDirection.Y, Visible = false, Parent = self._content,
     })
     Bind(page, "ScrollBarImageColor3", "Accent")
+    -- clic dans le vide d'une page = déplacement (sauf sur la barre de défilement, et au doigt pour pouvoir défiler)
+    page.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+        if input.Position.X >= page.AbsolutePosition.X + page.AbsoluteSize.X - 12 then return end
+        self._beginDrag(input)
+    end)
     Create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Parent = page })
     Create("UIPadding", {
         PaddingTop = UDim.new(0, 20), PaddingBottom = UDim.new(0, 14),
@@ -1614,33 +1620,19 @@ function Library:CreateWindow(cfg)
     Window._content = content
 
     -- Déplacement : un clic sur n'importe quelle zone NON interactive de la fenêtre la déplace.
-    -- Sont interactifs : boutons, zones de texte et barre de défilement des pages.
+    -- On écoute les clics directement sur les conteneurs (fenêtre, sidebar, contenu, pages) : les boutons,
+    -- zones de texte, sliders... "avalent" le clic, donc seuls les espaces libres lancent le déplacement.
     local dragging, dragStart, startPos = false, nil, nil
-    local function isInteractive(obj, input)
-        if obj:IsA("GuiButton") or obj:IsA("TextBox") then return true end
-        if obj:IsA("ScrollingFrame") and obj.ScrollBarThickness > 0 then
-            -- barre de défilement (bord droit) ; au doigt, toute la page défile au lieu de déplacer la fenêtre
-            if input.UserInputType == Enum.UserInputType.Touch then return true end
-            return input.Position.X >= obj.AbsolutePosition.X + obj.AbsoluteSize.X - 12
-        end
-        return false
-    end
-    Connect(UserInputService.InputBegan, function(input)
-        if not IsPress(input) or not main.Visible or Library._listening then return end
-        local objs = gui:GetGuiObjectsAtPosition(input.Position.X, input.Position.Y)
-        local top = objs[1]
-        if not top or not (top == main or top:IsDescendantOf(main)) then return end
-        for _, obj in ipairs(objs) do
-            if obj == main or obj:IsDescendantOf(main) then
-                if isInteractive(obj, input) then return end
-            else
-                break
-            end
-        end
+    local function beginDrag(input)
+        if dragging or not IsPress(input) or Library._listening then return end
         dragging  = true
         dragStart = input.Position
         startPos  = main.Position
-    end)
+    end
+    Window._beginDrag = beginDrag
+    for _, obj in ipairs({ main, sidebar, header, nav, content }) do
+        obj.InputBegan:Connect(beginDrag)
+    end
     Connect(UserInputService.InputEnded, function(input)
         if IsPress(input) then dragging = false end
     end)
