@@ -56,6 +56,7 @@ local Library = {
         Sidebar      = Color3.fromRGB(12, 17, 20),
         Element      = Color3.fromRGB(27, 36, 41),
         ElementHover = Color3.fromRGB(37, 49, 56),
+        Card         = Color3.fromRGB(21, 28, 33),
         TabActive    = Color3.fromRGB(23, 35, 40),
         Stroke       = Color3.fromRGB(38, 50, 56),
         Text         = Color3.fromRGB(236, 241, 243),
@@ -456,6 +457,88 @@ local function Register(o, obj)
     if o.Flag then Library.Options[o.Flag] = obj end
 end
 
+-- Bouton de touche réutilisable (utilisé par AddKeybind et par AddToggle { Keybind = ... })
+-- onPress() est appelé à l'appui sur la touche, onRelease() au relâchement.
+local function KeyWidget(parent, cfg, onPress, onRelease)
+    local compact = cfg.Compact
+    local H = compact and 24 or 28
+    local minW = compact and 46 or 70
+
+    local btn = Create("TextButton", {
+        Size = UDim2.fromOffset(minW, H), AnchorPoint = Vector2.new(1, 0.5),
+        Position = cfg.Position or UDim2.new(1, 0, 0.5, 0), AutoButtonColor = false, BorderSizePixel = 0,
+        Font = Enum.Font.GothamMedium, TextSize = compact and 12 or 13, Text = "None", Parent = parent,
+    })
+    Bind(btn, "BackgroundColor3", "Element"); Bind(btn, "TextColor3", "Text")
+    Corner(btn, UDim.new(0, 6))
+    local st = Stroke(btn, "Stroke")
+
+    local W = { Button = btn, Flag = cfg.Flag, Value = "None" }
+    local key, listening, down = nil, false, false
+
+    local function render()
+        local text = listening and "..." or (key or "None")
+        btn.Text = text
+        local w = TextService:GetTextSize(text, compact and 12 or 13, Enum.Font.GothamMedium, Vector2.new(1000, H)).X
+        btn.Size = UDim2.fromOffset(math.max(minW, w + 26), H)
+        st.Color = listening and Library.Theme.Accent or Library.Theme.Stroke
+    end
+    OnTheme(render)
+
+    local function nameOf(input)
+        if input.UserInputType == Enum.UserInputType.Keyboard then return input.KeyCode.Name end
+        if input.UserInputType == Enum.UserInputType.MouseButton2 or input.UserInputType == Enum.UserInputType.MouseButton3 then
+            return input.UserInputType.Name
+        end
+        return nil
+    end
+
+    local function setKey(k, silent)
+        if typeof(k) == "EnumItem" then k = k.Name end
+        if k == "None" or k == "" then k = nil end
+        key = k
+        W.Value = key or "None"
+        if cfg.Flag then Library.Flags[cfg.Flag] = W.Value end
+        render()
+        if not silent then Fire(cfg.ChangedCallback, W.Value) end
+    end
+
+    function W:Set(k, silent) setKey(k, silent) end
+    function W:Get() return key or "None" end
+
+    btn.Activated:Connect(function()
+        if listening then return end
+        listening = true
+        Library._listening = true
+        render()
+    end)
+
+    Connect(UserInputService.InputBegan, function(input, processed)
+        if listening then
+            local n = nameOf(input)
+            if not n then return end
+            listening = false
+            task.defer(function() Library._listening = false end)
+            if n == "Escape" then render()
+            elseif n == "Backspace" or n == "Delete" then setKey(nil)
+            else setKey(n) end
+            return
+        end
+        if processed or not key or nameOf(input) ~= key then return end
+        down = true
+        if onPress then onPress() end
+    end)
+    Connect(UserInputService.InputEnded, function(input)
+        if down and key and nameOf(input) == key then
+            down = false
+            if onRelease then onRelease() end
+        end
+    end)
+
+    setKey(cfg.Default, true)
+    return W
+end
+
 -- ── Label ──
 function Elements:AddLabel(text)
     local row = NewRow(self, 36)
@@ -472,7 +555,9 @@ function Elements:AddToggle(o)
     o = o or {}
     local row = NewRow(self, 48)
     local btn = Create("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", Parent = row })
-    local label = MakeLabel(row, o.Name or "Toggle", UDim2.fromOffset(0, 0), UDim2.new(1, -100, 1, 0))
+    local kb = o.Keybind
+    if kb == true then kb = {} end
+    local label = MakeLabel(row, o.Name or "Toggle", UDim2.fromOffset(0, 0), UDim2.new(1, -(kb and 170 or 100), 1, 0))
 
     local pill = Create("Frame", {
         Size = UDim2.fromOffset(40, 22), AnchorPoint = Vector2.new(1, 0.5),
@@ -486,7 +571,14 @@ function Elements:AddToggle(o)
     Corner(knob, UDim.new(1, 0))
     if o.Info then
         local i = MakeInfo(row, o.Info)
-        i.Position = UDim2.new(1, -52, 0.5, 0)
+        if kb then
+            -- avec un keybind intégré, l'icône "i" se place juste après le texte
+            local w = TextService:GetTextSize(o.Name or "Toggle", 14, Enum.Font.GothamMedium, Vector2.new(1000, 20)).X
+            i.AnchorPoint = Vector2.new(0, 0.5)
+            i.Position = UDim2.new(0, w + 8, 0.5, 0)
+        else
+            i.Position = UDim2.new(1, -52, 0.5, 0)
+        end
     end
 
     local state = false
@@ -513,6 +605,22 @@ function Elements:AddToggle(o)
     SetFlag(o, state)
     render(false)
     Register(o, obj)
+
+    -- Toggle { Keybind = { Default = Enum.KeyCode.Q, Mode = "Toggle" | "Hold", Flag = "...", ChangedCallback = fn } }
+    if kb then
+        local kmode = kb.Mode or "Toggle"
+        local kflag = kb.Flag or (o.Flag and (o.Flag .. "_key")) or nil
+        local W = KeyWidget(row, {
+            Compact = true, Position = UDim2.new(1, -52, 0.5, 0), Default = kb.Default, Flag = kflag,
+            ChangedCallback = kb.ChangedCallback,
+        }, function()
+            if kmode == "Hold" then obj:Set(true) else obj:Set(not state) end
+        end, function()
+            if kmode == "Hold" then obj:Set(false) end
+        end)
+        obj.Key = W
+        Register({ Flag = kflag }, W)
+    end
     return obj
 end
 
@@ -991,6 +1099,119 @@ function Elements:AddColorPicker(o)
     return obj
 end
 
+-- ── Divider ──
+-- AddDivider()            -> simple ligne
+-- AddDivider("Titre")     -> titre à gauche suivi d'une ligne
+function Elements:AddDivider(text)
+    if type(text) == "table" then text = text.Name or text.Text end
+    local row = NewRow(self, text and 32 or 18, true)
+    local line = Create("Frame", { AnchorPoint = Vector2.new(0, 0.5), BorderSizePixel = 0, Parent = row })
+    Bind(line, "BackgroundColor3", "Stroke")
+    if text then
+        local w = TextService:GetTextSize(tostring(text), 12, Enum.Font.GothamBold, Vector2.new(1000, 20)).X
+        local lbl = Create("TextLabel", {
+            Size = UDim2.new(0, w + 2, 1, 0), BackgroundTransparency = 1, Text = tostring(text),
+            Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Parent = row,
+        })
+        Bind(lbl, "TextColor3", "SubText")
+        line.Position = UDim2.new(0, w + 12, 0.5, 0)
+        line.Size = UDim2.new(1, -(w + 12), 0, 1)
+    else
+        line.Position = UDim2.new(0, 0, 0.5, 0)
+        line.Size = UDim2.new(1, 0, 0, 1)
+    end
+    return { Type = "Divider", Frame = row }
+end
+
+-- ── Barre de progression ──
+-- Options : Name (titre), Subtitle, Min, Max, Default, ShowPercent (true), Flag
+-- Méthodes : :Set(valeur) :Get() :SetTitle(txt) :SetSubtitle(txt)
+local function MakeProgress(parent, o, pos)
+    local min, max = o.Min or 0, o.Max or 100
+    local holder = Create("Frame", {
+        Size = UDim2.new(1, 0, 0, 54), Position = pos or UDim2.new(), BackgroundTransparency = 1, Parent = parent,
+    })
+    local title = Create("TextLabel", {
+        Size = UDim2.new(1, -60, 0, 18), BackgroundTransparency = 1, Text = tostring(o.Name or o.Title or "Progress"),
+        Font = Enum.Font.GothamMedium, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd, Parent = holder,
+    })
+    Bind(title, "TextColor3", "Text")
+    local pct = Create("TextLabel", {
+        Size = UDim2.fromOffset(56, 18), AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0),
+        BackgroundTransparency = 1, Text = "0%", Font = Enum.Font.GothamMedium, TextSize = 13,
+        TextXAlignment = Enum.TextXAlignment.Right, Visible = o.ShowPercent ~= false, Parent = holder,
+    })
+    Bind(pct, "TextColor3", "Text")
+    local track = Create("Frame", { Size = UDim2.new(1, 0, 0, 6), Position = UDim2.fromOffset(0, 25), BorderSizePixel = 0, Parent = holder })
+    Bind(track, "BackgroundColor3", "Element"); Corner(track, UDim.new(1, 0))
+    local fill = Create("Frame", { Size = UDim2.fromScale(0, 1), BorderSizePixel = 0, Parent = track })
+    Bind(fill, "BackgroundColor3", "Accent"); Corner(fill, UDim.new(1, 0))
+    local sub = Create("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 16), Position = UDim2.fromOffset(0, 37), BackgroundTransparency = 1,
+        Text = tostring(o.Subtitle or ""), Font = Enum.Font.Gotham, TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = holder,
+    })
+    Bind(sub, "TextColor3", "SubText")
+
+    local P = { Type = "Progress", Frame = holder, Flag = o.Flag }
+    local function render(animate)
+        local rel = (max == min) and 0 or math.clamp((P.Value - min) / (max - min), 0, 1)
+        Apply(fill, { Size = UDim2.fromScale(rel, 1) }, animate, 0.2)
+        pct.Text = string.format("%d%%", math.floor(rel * 100 + 0.5))
+    end
+    function P:Set(v)
+        P.Value = math.clamp(tonumber(v) or P.Value, min, max)
+        SetFlag(o, P.Value)
+        render(true)
+    end
+    function P:Get() return P.Value end
+    function P:SetTitle(t) title.Text = tostring(t) end
+    function P:SetSubtitle(t) sub.Text = tostring(t) end
+
+    P.Value = math.clamp(o.Default or min, min, max)
+    SetFlag(o, P.Value)
+    render(false)
+    return P
+end
+
+function Elements:AddProgress(o)
+    if type(o) == "string" then o = { Name = o } end
+    o = o or {}
+    local row = NewRow(self, 72)
+    local P = MakeProgress(row, o, UDim2.fromOffset(0, 10))
+    P.Frame = row
+    Register(o, P)
+    return P
+end
+
+-- Barre de progression flottante (HUD), déplaçable à la souris.
+-- Library:CreateProgress({ Name = "Item TP (42/51) · ETA: 2s", Subtitle = "Item TP", Default = 82,
+--     Position = UDim2.new(0.5, 0, 0, 56), Width = 320, Background = true })
+function Library:CreateProgress(o)
+    o = o or {}
+    local gui = self:_getGui()
+    local frame = Create("Frame", {
+        Name = "Progress", AnchorPoint = o.AnchorPoint or Vector2.new(0.5, 0), Position = o.Position or UDim2.new(0.5, 0, 0, 56),
+        Size = UDim2.fromOffset(o.Width or 320, 78), BorderSizePixel = 0, BackgroundTransparency = 0.12, Parent = gui,
+    })
+    Bind(frame, "BackgroundColor3", "Background"); Corner(frame, UDim.new(0, 8))
+    local st = Stroke(frame, "Stroke")
+    if o.Background == false then
+        frame.BackgroundTransparency = 1
+        st.Enabled = false
+    end
+    local inner = Create("Frame", {
+        Size = UDim2.new(1, -28, 1, -24), Position = UDim2.fromOffset(14, 12), BackgroundTransparency = 1, Parent = frame,
+    })
+    local P = MakeProgress(inner, o, UDim2.new())
+    P.Frame = frame
+    MakeDraggable(frame, frame)
+    function P:SetVisible(v) frame.Visible = v end
+    function P:Destroy() frame:Destroy() end
+    return P
+end
+
 -- ── Keybind ──
 -- Mode : "Press" (défaut, Callback() à chaque appui), "Toggle" (Callback(état)), "Hold" (Callback(true/false))
 -- ChangedCallback(nomDeLaTouche) est appelé quand l'utilisateur change la touche.
@@ -1006,87 +1227,55 @@ function Elements:AddKeybind(o)
         i.Position = UDim2.new(1, -112, 0.5, 0)
     end
 
-    local btn = Create("TextButton", {
-        Size = UDim2.fromOffset(90, 28), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0),
-        AutoButtonColor = false, BorderSizePixel = 0, Font = Enum.Font.GothamMedium, TextSize = 13, Text = "None", Parent = row,
+    local state = false
+    local W = KeyWidget(row, { Default = o.Default, Flag = o.Flag, ChangedCallback = o.ChangedCallback },
+        function()
+            if mode == "Toggle" then
+                state = not state
+                Fire(o.Callback, state)
+            elseif mode == "Hold" then
+                state = true
+                Fire(o.Callback, true)
+            else
+                Fire(o.Callback)
+            end
+        end,
+        function()
+            if mode == "Hold" and state then
+                state = false
+                Fire(o.Callback, false)
+            end
+        end)
+    W.Type, W.Frame = "Keybind", row
+    function W:GetState() return state end
+    Register(o, W)
+    return W
+end
+
+-- ── Colonnes ──
+-- local Left, Right = Tab:AddColumns()
+-- Left:AddCategory("Movement") ... -> les catégories placées dans une colonne ont l'aspect "carte".
+function Elements:AddColumns(gap)
+    gap = gap or 12
+    self._order = self._order + 1
+    local holder = Create("Frame", {
+        Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
+        LayoutOrder = self._order, Parent = self.Frame,
     })
-    Bind(btn, "BackgroundColor3", "Element"); Bind(btn, "TextColor3", "Text")
-    Corner(btn, UDim.new(0, 6))
-    local st = Stroke(btn, "Stroke")
-
-    local key, listening, state = nil, false, false
-    local obj = { Type = "Keybind", Frame = row, Flag = o.Flag }
-
-    local function render()
-        local text = listening and "..." or (key or "None")
-        btn.Text = text
-        local w = TextService:GetTextSize(text, 13, Enum.Font.GothamMedium, Vector2.new(1000, 28)).X
-        btn.Size = UDim2.fromOffset(math.max(70, w + 26), 28)
-        st.Color = listening and Library.Theme.Accent or Library.Theme.Stroke
+    Create("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder,
+        VerticalAlignment = Enum.VerticalAlignment.Top, Padding = UDim.new(0, gap), Parent = holder,
+    })
+    local cols = {}
+    for i = 1, 2 do
+        local col = Create("Frame", {
+            Size = UDim2.new(0.5, -gap / 2, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1, LayoutOrder = i, Parent = holder,
+        })
+        Create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, gap), Parent = col })
+        cols[i] = setmetatable({ Type = "Column", Frame = col, Window = self.Window, _order = 0, IsColumn = true }, Elements)
     end
-    OnTheme(render)
-
-    local function nameOf(input)
-        if input.UserInputType == Enum.UserInputType.Keyboard then return input.KeyCode.Name end
-        if input.UserInputType == Enum.UserInputType.MouseButton2 or input.UserInputType == Enum.UserInputType.MouseButton3 then
-            return input.UserInputType.Name
-        end
-        return nil
-    end
-
-    local function setKey(k, silent)
-        if typeof(k) == "EnumItem" then k = k.Name end
-        if k == "None" or k == "" then k = nil end
-        key = k
-        obj.Value = key or "None"
-        SetFlag(o, obj.Value)
-        render()
-        if not silent then Fire(o.ChangedCallback, obj.Value) end
-    end
-
-    function obj:Set(k, silent) setKey(k, silent) end
-    function obj:Get() return key or "None" end
-    function obj:GetState() return state end
-
-    btn.Activated:Connect(function()
-        if listening then return end
-        listening = true
-        Library._listening = true
-        render()
-    end)
-
-    Connect(UserInputService.InputBegan, function(input, processed)
-        if listening then
-            local n = nameOf(input)
-            if not n then return end
-            listening = false
-            task.defer(function() Library._listening = false end)
-            if n == "Escape" then render()
-            elseif n == "Backspace" or n == "Delete" then setKey(nil)
-            else setKey(n) end
-            return
-        end
-        if processed or not key or nameOf(input) ~= key then return end
-        if mode == "Toggle" then
-            state = not state
-            Fire(o.Callback, state)
-        elseif mode == "Hold" then
-            state = true
-            Fire(o.Callback, true)
-        else
-            Fire(o.Callback)
-        end
-    end)
-    Connect(UserInputService.InputEnded, function(input)
-        if mode == "Hold" and state and key and nameOf(input) == key then
-            state = false
-            Fire(o.Callback, false)
-        end
-    end)
-
-    setKey(o.Default, true)
-    Register(o, obj)
-    return obj
+    return cols[1], cols[2]
 end
 
 -- ── Category (repliable) ──
@@ -1101,10 +1290,24 @@ function Elements:AddCategory(o)
     })
     Create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Parent = wrap })
 
-    -- espace avant / après la catégorie (option Gap, 14 px par défaut)
-    local gap = o.Gap or 14
-    Create("Frame", { Size = UDim2.new(1, 0, 0, gap), BackgroundTransparency = 1, LayoutOrder = 0, Parent = wrap })
-    Create("Frame", { Size = UDim2.new(1, 0, 0, gap), BackgroundTransparency = 1, LayoutOrder = 3, Parent = wrap })
+    -- aspect "carte" (fond + coins arrondis) : automatique dans une colonne, ou Card = true / false
+    local card = o.Card
+    if card == nil then card = self.IsColumn == true end
+    if card then
+        Bind(wrap, "BackgroundColor3", "Card")
+        wrap.BackgroundTransparency = 0.1
+        Corner(wrap, UDim.new(0, 8)); Stroke(wrap, "Stroke")
+        Create("UIPadding", {
+            PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingBottom = UDim.new(0, 4), Parent = wrap,
+        })
+    end
+
+    -- espace avant / après la catégorie (option Gap : 14 px par défaut, 0 pour une carte)
+    local gap = o.Gap or (card and 0 or 14)
+    if gap > 0 then
+        Create("Frame", { Size = UDim2.new(1, 0, 0, gap), BackgroundTransparency = 1, LayoutOrder = 0, Parent = wrap })
+        Create("Frame", { Size = UDim2.new(1, 0, 0, gap), BackgroundTransparency = 1, LayoutOrder = 3, Parent = wrap })
+    end
 
     local header = Create("TextButton", {
         Size = UDim2.new(1, 0, 0, 46), BackgroundTransparency = 1, Text = "", LayoutOrder = 1, Parent = wrap,
@@ -1410,10 +1613,43 @@ function Library:CreateWindow(cfg)
     })
     Window._content = content
 
-    -- Zones de drag (en-tête de la sidebar + bande en haut du contenu)
-    local dragTop = Create("Frame", { Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, ZIndex = 5, Parent = content })
-    MakeDraggable(dragTop, main)
-    MakeDraggable(header, main)
+    -- Déplacement : un clic sur n'importe quelle zone NON interactive de la fenêtre la déplace.
+    -- Sont interactifs : boutons, zones de texte et barre de défilement des pages.
+    local dragging, dragStart, startPos = false, nil, nil
+    local function isInteractive(obj, input)
+        if obj:IsA("GuiButton") or obj:IsA("TextBox") then return true end
+        if obj:IsA("ScrollingFrame") and obj.ScrollBarThickness > 0 then
+            -- barre de défilement (bord droit) ; au doigt, toute la page défile au lieu de déplacer la fenêtre
+            if input.UserInputType == Enum.UserInputType.Touch then return true end
+            return input.Position.X >= obj.AbsolutePosition.X + obj.AbsoluteSize.X - 12
+        end
+        return false
+    end
+    Connect(UserInputService.InputBegan, function(input)
+        if not IsPress(input) or not main.Visible or Library._listening then return end
+        local objs = gui:GetGuiObjectsAtPosition(input.Position.X, input.Position.Y)
+        local top = objs[1]
+        if not top or not (top == main or top:IsDescendantOf(main)) then return end
+        for _, obj in ipairs(objs) do
+            if obj == main or obj:IsDescendantOf(main) then
+                if isInteractive(obj, input) then return end
+            else
+                break
+            end
+        end
+        dragging  = true
+        dragStart = input.Position
+        startPos  = main.Position
+    end)
+    Connect(UserInputService.InputEnded, function(input)
+        if IsPress(input) then dragging = false end
+    end)
+    Connect(UserInputService.InputChanged, function(input)
+        if dragging and IsMove(input) then
+            local d = input.Position - dragStart
+            main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+        end
+    end)
 
     -- Touche d'affichage
     Connect(UserInputService.InputBegan, function(input, processed)
